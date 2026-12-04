@@ -358,3 +358,4 @@ brew "goenv"
 
 # Dev Tools
 brew "watchman"
+brew "openssh"

@@ -244,50 +244,91 @@ podman() {
 }
 
 gitclone() {
-  setopt local_options BASH_REMATCH
-
-  # https://stackoverflow.com/questions/6174220/parse-url-in-shell-script
-  local URI_REGEX="^(([^:/?#]+):)?(//((([^:/?#]+)@)?([^:/?#]+)(:([0-9]+))?))?(/([^?#]*))(\?([^#]*))?(#(.*))?"
-
-  if [[ "$1" =~ $URI_REGEX ]]; then
-    local DOMAIN="${BASH_REMATCH[8]:l}"
-    local PATHNAME="${BASH_REMATCH[11]}"
-    local OWNER REPO
-    OWNER="${PATHNAME:h:t}"
-    REPO="${PATHNAME%.git}"
-    REPO="${REPO:t}"
-
-    if [ -n "$DOMAIN" ] && [ -n "$OWNER" ] && [ -n "$REPO" ]; then
-      local DIR="$HOME/Repositories/$DOMAIN/$OWNER/$REPO"
-
-      git clone "$1" "$DIR"
-
-      cd "$DIR" || exit 1
-
-      local GIT_HOSTS_USERS U
-
-      # shellcheck disable=SC2229
-      read -r "$READ_ARRAY_OPTION" GIT_HOSTS_USERS <<<"$GIT_HOSTS_USERS_STRING"
-
-      for U in "${GIT_HOSTS_USERS[@]}"; do
-        if echo "$U" | grep -E "^$DOMAIN," 1>/dev/null 2>&1; then
-          local SEGMENTS
-          # shellcheck disable=SC2229
-          IFS="," read -r "$READ_ARRAY_OPTION" SEGMENTS <<<"$U"
-
-          if [ -n "${SEGMENTS[2]}" ]; then
-            echo "Set Git User Email: ${SEGMENTS[2]}"
-            git config --local user.email "${SEGMENTS[2]}"
-          fi
-
-          if [ -n "${SEGMENTS[3]}" ]; then
-            echo "Set Git User Name: ${SEGMENTS[3]}"
-            git config --local user.name "${SEGMENTS[3]}"
-          fi
-        fi
-      done
-    fi
+  if [[ "$SH" == zsh ]]; then
+    emulate -L zsh
+    setopt BASH_REMATCH KSH_ARRAYS
   fi
+
+  if [[ $# != 1 ]]; then
+    echo 'Usage: gitclone <remote-url>' >&2
+    return 1
+  fi
+
+  local URL="$1" DOMAIN PATHNAME OWNER='' REPO
+  local HOST_PATTERN='([[:alnum:]_.-]+|\[[[:xdigit:].:]+\])'
+  local URI_PATTERN="^(https?|ssh|git|ftps?)://([^/?#@]+@)?${HOST_PATTERN}(:[0-9]+)?/([^?#]*)([?#].*)?$"
+  local SCP_PATTERN="^([^/:@]+@)?${HOST_PATTERN}:(.+)$"
+
+  if [[ "$URL" =~ $URI_PATTERN ]]; then
+    DOMAIN="${BASH_REMATCH[3]}"
+    PATHNAME="${BASH_REMATCH[5]}"
+  elif [[ "$URL" != *://* && "$URL" =~ $SCP_PATTERN ]]; then
+    DOMAIN="${BASH_REMATCH[2]}"
+    PATHNAME="${BASH_REMATCH[3]}"
+  else
+    echo 'gitclone: expected a Git remote URL or [user@]host:path' >&2
+    return 1
+  fi
+
+  DOMAIN=$(printf '%s' "$DOMAIN" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+
+  while [[ "$PATHNAME" == /* ]]; do
+    PATHNAME="${PATHNAME#/}";
+  done
+
+  while [[ "$PATHNAME" == */ ]]; do
+    PATHNAME="${PATHNAME%/}";
+  done
+
+  REPO="${PATHNAME##*/}"
+  REPO="${REPO%.git}"
+
+  if [[ "$PATHNAME" == */* ]]; then
+    OWNER="${PATHNAME%/*}"
+
+    while [[ "$OWNER" == */ ]]; do
+      OWNER="${OWNER%/}";
+    done
+
+    OWNER="${OWNER##*/}"
+  fi
+
+  if [[ -z "$REPO" || "$REPO" == . || "$REPO" == .. || "$DOMAIN" == . || "$DOMAIN" == .. || "$OWNER" == . || "$OWNER" == .. ]]; then
+    echo 'gitclone: invalid host or repository path' >&2
+    return 1
+  fi
+
+  local DIR="$HOME/Repositories/$DOMAIN/${OWNER:+$OWNER/}$REPO"
+  git clone -- "$URL" "$DIR" || return
+  cd "$DIR" || return
+
+  [[ -n "${GIT_HOSTS_USERS_STRING:-}" ]] || return 0
+
+  local U CONFIG_DOMAIN
+  local -a GIT_HOSTS_USERS SEGMENTS
+
+  # shellcheck disable=SC2229
+  read -r "$READ_ARRAY_OPTION" GIT_HOSTS_USERS <<<"$GIT_HOSTS_USERS_STRING"
+
+  [[ -n "${GIT_HOSTS_USERS[0]:-}" ]] || return 0
+
+  for U in "${GIT_HOSTS_USERS[@]}"; do
+    # shellcheck disable=SC2229
+    IFS="," read -r "$READ_ARRAY_OPTION" SEGMENTS <<<"$U"
+    CONFIG_DOMAIN=$(printf '%s' "${SEGMENTS[0]:-}" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+
+    if [[ "$CONFIG_DOMAIN" == "$DOMAIN" ]]; then
+      if [[ -n "${SEGMENTS[1]:-}" ]]; then
+        echo "Set Git User Email: ${SEGMENTS[1]}"
+        git config --local user.email "${SEGMENTS[1]}"
+      fi
+
+      if [[ -n "${SEGMENTS[2]:-}" ]]; then
+        echo "Set Git User Name: ${SEGMENTS[2]}"
+        git config --local user.name "${SEGMENTS[2]}"
+      fi
+    fi
+  done
 }
 
 remove-quarantine() {

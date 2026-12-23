@@ -88,7 +88,6 @@ cask "clash-verge-rev"
 # cask "beekeeper-studio"
 # cask "dash"
 # cask "xtool-org/tap/xtool", trusted: true
-cask "iloader"
 
 # Menu Bar
 # cask "itsycal"
